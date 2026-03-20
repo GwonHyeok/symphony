@@ -139,9 +139,7 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       claude_input_tokens: 0,
       claude_output_tokens: 0,
       claude_total_tokens: 0,
-      claude_last_reported_input_tokens: 0,
-      claude_last_reported_output_tokens: 0,
-      claude_last_reported_total_tokens: 0,
+      claude_pid: nil,
       started_at: started_at
     }
 
@@ -167,15 +165,9 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       pid,
       {:claude_worker_update, issue_id,
        %{
-         event: :notification,
-         payload: %{
-           "method" => "thread/tokenUsage/updated",
-           "params" => %{
-             "tokenUsage" => %{
-               "total" => %{"inputTokens" => 12, "outputTokens" => 4, "totalTokens" => 16}
-             }
-           }
-         },
+         event: :turn_completed,
+         payload: %{},
+         usage: %{input_tokens: 12, output_tokens: 4, total_tokens: 16},
          timestamp: now,
          claude_pid: "4242"
        }}
@@ -236,9 +228,7 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       claude_input_tokens: 0,
       claude_output_tokens: 0,
       claude_total_tokens: 0,
-      claude_last_reported_input_tokens: 0,
-      claude_last_reported_output_tokens: 0,
-      claude_last_reported_total_tokens: 0,
+      claude_pid: nil,
       started_at: started_at
     }
 
@@ -253,10 +243,8 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       {:claude_worker_update, issue_id,
        %{
          event: :turn_completed,
-         payload: %{
-           method: "turn/completed",
-           usage: %{"input_tokens" => "12", "output_tokens" => 4, "total_tokens" => 16}
-         },
+         payload: %{},
+         usage: %{input_tokens: 12, output_tokens: 4, total_tokens: 16},
          timestamp: DateTime.utc_now()
        }}
     )
@@ -274,14 +262,14 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
     assert completed_state.claude_totals.total_tokens == 16
   end
 
-  test "orchestrator snapshot tracks claude token-count cumulative usage payloads" do
+  test "orchestrator snapshot accumulates usage from multiple turn_completed events" do
     issue_id = "issue-token-count-snapshot"
 
     issue = %Issue{
       id: issue_id,
       identifier: "MT-220",
       title: "Token count snapshot test",
-      description: "Validate token-count style payloads",
+      description: "Validate cumulative usage from turn_completed events",
       state: "In Progress",
       url: "https://example.org/issues/MT-220"
     }
@@ -311,9 +299,7 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       claude_input_tokens: 0,
       claude_output_tokens: 0,
       claude_total_tokens: 0,
-      claude_last_reported_input_tokens: 0,
-      claude_last_reported_output_tokens: 0,
-      claude_last_reported_total_tokens: 0,
+      claude_pid: nil,
       started_at: started_at
     }
 
@@ -323,52 +309,26 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       |> Map.put(:claimed, MapSet.put(initial_state.claimed, issue_id))
     end)
 
-    now = DateTime.utc_now()
-
+    # First turn_completed event
     send(
       pid,
       {:claude_worker_update, issue_id,
        %{
-         event: :notification,
-         payload: %{
-           "method" => "codex/event/token_count",
-           "params" => %{
-             "msg" => %{
-               "type" => "token_count",
-               "info" => %{
-                 "total_token_usage" => %{
-                   "input_tokens" => "2",
-                   "output_tokens" => 2,
-                   "total_tokens" => 4
-                 }
-               }
-             }
-           }
-         },
-         timestamp: now
+         event: :turn_completed,
+         payload: %{},
+         usage: %{input_tokens: 2, output_tokens: 2, total_tokens: 4},
+         timestamp: DateTime.utc_now()
        }}
     )
 
+    # Second turn_completed event - tokens accumulate
     send(
       pid,
       {:claude_worker_update, issue_id,
        %{
-         event: :notification,
-         payload: %{
-           "method" => "codex/event/token_count",
-           "params" => %{
-             "msg" => %{
-               "type" => "token_count",
-               "info" => %{
-                 "total_token_usage" => %{
-                   "prompt_tokens" => 10,
-                   "completion_tokens" => 5,
-                   "total_tokens" => 15
-                 }
-               }
-             }
-           }
-         },
+         event: :turn_completed,
+         payload: %{},
+         usage: %{input_tokens: 8, output_tokens: 3, total_tokens: 11},
          timestamp: DateTime.utc_now()
        }}
     )
@@ -424,9 +384,7 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       claude_input_tokens: 0,
       claude_output_tokens: 0,
       claude_total_tokens: 0,
-      claude_last_reported_input_tokens: 0,
-      claude_last_reported_output_tokens: 0,
-      claude_last_reported_total_tokens: 0,
+      claude_pid: nil,
       started_at: started_at
     }
 
@@ -468,14 +426,14 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
     assert snapshot.rate_limits == rate_limits
   end
 
-  test "orchestrator token accounting prefers total_token_usage over last_token_usage in token_count payloads" do
+  test "orchestrator token accounting accumulates usage from turn_completed events with cache fields" do
     issue_id = "issue-token-precedence"
 
     issue = %Issue{
       id: issue_id,
       identifier: "MT-222",
-      title: "Token precedence",
-      description: "Prefer per-event deltas",
+      title: "Token cache fields",
+      description: "Validate cache token fields are accumulated",
       state: "In Progress",
       url: "https://example.org/issues/MT-222"
     }
@@ -505,9 +463,7 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       claude_input_tokens: 0,
       claude_output_tokens: 0,
       claude_total_tokens: 0,
-      claude_last_reported_input_tokens: 0,
-      claude_last_reported_output_tokens: 0,
-      claude_last_reported_total_tokens: 0,
+      claude_pid: nil,
       started_at: started_at
     }
 
@@ -521,29 +477,14 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       pid,
       {:claude_worker_update, issue_id,
        %{
-         event: :notification,
-         payload: %{
-           "method" => "codex/event/token_count",
-           "params" => %{
-             "msg" => %{
-               "type" => "event_msg",
-               "payload" => %{
-                 "type" => "token_count",
-                 "info" => %{
-                   "last_token_usage" => %{
-                     "input_tokens" => 2,
-                     "output_tokens" => 1,
-                     "total_tokens" => 3
-                   },
-                   "total_token_usage" => %{
-                     "input_tokens" => 200,
-                     "output_tokens" => 100,
-                     "total_tokens" => 300
-                   }
-                 }
-               }
-             }
-           }
+         event: :turn_completed,
+         payload: %{},
+         usage: %{
+           input_tokens: 200,
+           output_tokens: 100,
+           total_tokens: 300,
+           cache_creation_input_tokens: 50,
+           cache_read_input_tokens: 30
          },
          timestamp: DateTime.utc_now()
        }}
@@ -554,16 +495,20 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
     assert snapshot_entry.claude_input_tokens == 200
     assert snapshot_entry.claude_output_tokens == 100
     assert snapshot_entry.claude_total_tokens == 300
+
+    # Verify claude_totals also accumulated the cache fields
+    assert snapshot.claude_totals.cache_creation_input_tokens == 50
+    assert snapshot.claude_totals.cache_read_input_tokens == 30
   end
 
-  test "orchestrator token accounting accumulates monotonic thread token usage totals" do
+  test "orchestrator token accounting accumulates per-turn usage across multiple turns" do
     issue_id = "issue-thread-token-usage"
 
     issue = %Issue{
       id: issue_id,
       identifier: "MT-223",
       title: "Thread token usage",
-      description: "Accumulate absolute thread totals",
+      description: "Accumulate per-turn usage totals",
       state: "In Progress",
       url: "https://example.org/issues/MT-223"
     }
@@ -593,9 +538,7 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       claude_input_tokens: 0,
       claude_output_tokens: 0,
       claude_total_tokens: 0,
-      claude_last_reported_input_tokens: 0,
-      claude_last_reported_output_tokens: 0,
-      claude_last_reported_total_tokens: 0,
+      claude_pid: nil,
       started_at: started_at
     }
 
@@ -606,18 +549,16 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
     end)
 
     for usage <- [
-          %{"input_tokens" => 8, "output_tokens" => 3, "total_tokens" => 11},
-          %{"input_tokens" => 10, "output_tokens" => 4, "total_tokens" => 14}
+          %{input_tokens: 8, output_tokens: 3, total_tokens: 11},
+          %{input_tokens: 10, output_tokens: 4, total_tokens: 14}
         ] do
       send(
         pid,
         {:claude_worker_update, issue_id,
          %{
-           event: :notification,
-           payload: %{
-             "method" => "thread/tokenUsage/updated",
-             "params" => %{"tokenUsage" => %{"total" => usage}}
-           },
+           event: :turn_completed,
+           payload: %{},
+           usage: usage,
            timestamp: DateTime.utc_now()
          }}
       )
@@ -625,19 +566,19 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
 
     snapshot = GenServer.call(pid, :snapshot)
     assert %{running: [snapshot_entry]} = snapshot
-    assert snapshot_entry.claude_input_tokens == 10
-    assert snapshot_entry.claude_output_tokens == 4
-    assert snapshot_entry.claude_total_tokens == 14
+    assert snapshot_entry.claude_input_tokens == 18
+    assert snapshot_entry.claude_output_tokens == 7
+    assert snapshot_entry.claude_total_tokens == 25
   end
 
-  test "orchestrator token accounting ignores last_token_usage without cumulative totals" do
+  test "orchestrator token accounting ignores events without usage" do
     issue_id = "issue-last-token-ignored"
 
     issue = %Issue{
       id: issue_id,
       identifier: "MT-224",
-      title: "Last token ignored",
-      description: "Ignore delta-only token reports",
+      title: "No usage ignored",
+      description: "Events without usage do not affect token counts",
       state: "In Progress",
       url: "https://example.org/issues/MT-224"
     }
@@ -667,9 +608,7 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
       claude_input_tokens: 0,
       claude_output_tokens: 0,
       claude_total_tokens: 0,
-      claude_last_reported_input_tokens: 0,
-      claude_last_reported_output_tokens: 0,
-      claude_last_reported_total_tokens: 0,
+      claude_pid: nil,
       started_at: started_at
     }
 
