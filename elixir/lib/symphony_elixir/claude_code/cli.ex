@@ -83,11 +83,7 @@ defmodule SymphonyElixir.ClaudeCode.CLI do
       |> append_if(name, "--name #{shell_escape(name)}")
       |> append_if(resume, "--resume #{shell_escape(resume)}")
       |> append_if(name && settings.model, "--model #{shell_escape(settings.model)}")
-      |> append_if(
-        settings.mcp_config_path,
-        "--mcp-config #{shell_escape(resolve_mcp_config_path(settings.mcp_config_path))}"
-      )
-      |> append_if(settings.mcp_config_path, "--strict-mcp-config")
+      |> append_mcp_config(settings.mcp_config_path)
       |> append_if(
         settings.append_system_prompt && settings.append_system_prompt != "",
         "--append-system-prompt #{shell_escape(settings.append_system_prompt)}"
@@ -301,17 +297,72 @@ defmodule SymphonyElixir.ClaudeCode.CLI do
     "'" <> String.replace(value, "'", "'\"'\"'") <> "'"
   end
 
-  defp resolve_mcp_config_path(nil), do: nil
+  # Reads the MCP config file, resolves relative paths in server `args` to absolute
+  # paths based on the config file's directory, and returns inline JSON for --mcp-config.
+  # This is necessary because `claude` runs with cwd set to the workspace directory,
+  # but the MCP server scripts live relative to the Symphony project, not the workspace.
+  defp append_mcp_config(parts, nil), do: parts
 
-  defp resolve_mcp_config_path(path) when is_binary(path) do
-    if Path.type(path) == :absolute do
-      path
-    else
-      # Relative paths are resolved from the workflow file's directory
-      workflow_dir = SymphonyElixir.Workflow.workflow_file_path() |> Path.dirname()
-      Path.join(workflow_dir, path) |> Path.expand()
+  defp append_mcp_config(parts, config_path) do
+    abs_config_path =
+      if Path.type(config_path) == :absolute do
+        config_path
+      else
+        workflow_dir = SymphonyElixir.Workflow.workflow_file_path() |> Path.dirname()
+        Path.join(workflow_dir, config_path) |> Path.expand()
+      end
+
+    case File.read(abs_config_path) do
+      {:ok, content} ->
+        case Jason.decode(content) do
+          {:ok, config} ->
+            # Resolve relative args paths from the workflow file's directory (project root),
+            # not from the MCP config file's directory
+            project_root = SymphonyElixir.Workflow.workflow_file_path() |> Path.dirname()
+            resolved = resolve_mcp_server_paths(config, project_root)
+            inline_json = Jason.encode!(resolved)
+            parts ++ ["--mcp-config #{shell_escape(inline_json)}", "--strict-mcp-config"]
+
+          {:error, _} ->
+            Logger.warning("Failed to parse MCP config at #{abs_config_path}, passing path directly")
+            parts ++ ["--mcp-config #{shell_escape(abs_config_path)}", "--strict-mcp-config"]
+        end
+
+      {:error, reason} ->
+        Logger.warning("Failed to read MCP config at #{abs_config_path}: #{inspect(reason)}")
+        parts
     end
   end
+
+  defp resolve_mcp_server_paths(%{"mcpServers" => servers} = config, base_dir) when is_map(servers) do
+    resolved_servers =
+      Map.new(servers, fn {name, server} ->
+        {name, resolve_server_args(server, base_dir)}
+      end)
+
+    Map.put(config, "mcpServers", resolved_servers)
+  end
+
+  defp resolve_mcp_server_paths(config, _base_dir), do: config
+
+  defp resolve_server_args(%{"args" => args} = server, base_dir) when is_list(args) do
+    resolved_args =
+      Enum.map(args, fn
+        arg when is_binary(arg) ->
+          if Path.type(arg) == :relative and String.contains?(arg, "/") do
+            Path.join(base_dir, arg) |> Path.expand()
+          else
+            arg
+          end
+
+        other ->
+          other
+      end)
+
+    Map.put(server, "args", resolved_args)
+  end
+
+  defp resolve_server_args(server, _base_dir), do: server
 
   defp append_if(parts, nil, _arg), do: parts
   defp append_if(parts, false, _arg), do: parts

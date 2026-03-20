@@ -57,15 +57,32 @@ defmodule SymphonyElixir.ClaudeCode.CLITest do
       assert String.contains?(command, "&& claude -p")
     end
 
-    test "includes --mcp-config and --strict-mcp-config when configured" do
+    test "includes --mcp-config with resolved inline JSON and --strict-mcp-config when configured" do
+      # Create a real MCP config file so the resolver can read and inline it
+      mcp_config_path = Path.join(System.tmp_dir!(), "test-mcp-config-#{:rand.uniform(100_000)}.json")
+
+      File.write!(mcp_config_path, Jason.encode!(%{
+        "mcpServers" => %{
+          "test-server" => %{
+            "command" => "node",
+            "args" => ["server.js"],
+            "env" => %{"KEY" => "val"}
+          }
+        }
+      }))
+
       write_workflow_file!(
         Application.get_env(:symphony_elixir, :workflow_file_path),
-        claude_code_mcp_config_path: "/path/to/mcp.json"
+        claude_code_mcp_config_path: mcp_config_path
       )
 
       command = CLI.build_command("/workspace", "prompt", name: "test")
-      assert String.contains?(command, "--mcp-config '/path/to/mcp.json'")
+      assert String.contains?(command, "--mcp-config")
       assert String.contains?(command, "--strict-mcp-config")
+      assert String.contains?(command, "test-server")
+      assert String.contains?(command, "server.js")
+
+      File.rm(mcp_config_path)
     end
 
     test "includes --append-system-prompt when configured" do
