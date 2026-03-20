@@ -85,7 +85,7 @@ defmodule SymphonyElixir.ClaudeCode.CLI do
       |> append_if(name && settings.model, "--model #{shell_escape(settings.model)}")
       |> append_if(
         settings.mcp_config_path,
-        "--mcp-config #{shell_escape(settings.mcp_config_path)}"
+        "--mcp-config #{shell_escape(resolve_mcp_config_path(settings.mcp_config_path))}"
       )
       |> append_if(settings.mcp_config_path, "--strict-mcp-config")
       |> append_if(
@@ -299,6 +299,18 @@ defmodule SymphonyElixir.ClaudeCode.CLI do
 
   defp shell_escape(value) when is_binary(value) do
     "'" <> String.replace(value, "'", "'\"'\"'") <> "'"
+  end
+
+  defp resolve_mcp_config_path(nil), do: nil
+
+  defp resolve_mcp_config_path(path) when is_binary(path) do
+    if Path.type(path) == :absolute do
+      path
+    else
+      # Relative paths are resolved from the workflow file's directory
+      workflow_dir = SymphonyElixir.Workflow.workflow_file_path() |> Path.dirname()
+      Path.join(workflow_dir, path) |> Path.expand()
+    end
   end
 
   defp append_if(parts, nil, _arg), do: parts
