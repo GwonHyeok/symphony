@@ -28,12 +28,10 @@ hooks:
 agent:
   max_concurrent_agents: 10
   max_turns: 20
-codex:
-  command: codex --config shell_environment_policy.inherit=all --config model_reasoning_effort=xhigh --model gpt-5.3-codex app-server
-  approval_policy: never
-  thread_sandbox: workspace-write
-  turn_sandbox_policy:
-    type: workspaceWrite
+claude_code:
+  command: claude
+  model: claude-sonnet-4-6
+  mcp_config_path: priv/mcp/symphony-mcp.json
 ---
 
 You are working on a Linear ticket `{{ issue.identifier }}`
