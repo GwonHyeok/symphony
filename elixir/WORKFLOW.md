@@ -30,7 +30,7 @@ agent:
   max_turns: 20
 claude_code:
   command: claude
-  model: claude-sonnet-4-6
+  model: claude-opus-4-6
   mcp_config_path: priv/mcp/symphony-mcp.json
 ---
 
